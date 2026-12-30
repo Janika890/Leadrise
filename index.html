@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Free Lead List Cleaner: dedupe and validate CSV in your browser</title>
+<meta name="description" content="Remove duplicate and invalid emails and tidy names and companies in your CSV. Free, and your file never leaves your computer.">
+<style>
+:root{--bg:#f7f8fc;--panel:#fff;--ink:#11142b;--mute:#5b6080;--line:#e2e4f0;--acc:#4b3df5;--tint:#eeecff;--on:#fff;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1124;--panel:#191c36;--ink:#eef0ff;--mute:#a3a8cc;--line:#2d3154;--acc:#9d93ff;--tint:#24234a;--on:#12103a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,sans-serif}
+main{max-width:56rem;margin:auto;padding:4rem 1.25rem 2rem;text-align:center}
+h1{font-size:clamp(2.3rem,7vw,4rem);line-height:1.05;letter-spacing:-.035em;margin:0 auto 1rem;max-width:14ch;text-wrap:balance}
+p{color:var(--mute);max-width:36rem;margin:1rem auto}
+#drop{display:block;margin:2.5rem 0 1rem;padding:3.5rem 1rem;font-size:1.2rem;font-weight:600;background:var(--panel);border:2px dashed var(--line);border-radius:24px;box-shadow:0 24px 60px -36px var(--acc);cursor:pointer;transition:border-color .2s,background .2s}
+#drop:hover,#drop:focus-within{border-color:var(--acc);background:var(--tint)}
+#drop input{display:block;margin:1.25rem auto 0;max-width:100%;font:400 .9rem system-ui;color:var(--mute)}
+input::file-selector-button{font:600 .9rem system-ui;margin-right:.75rem;padding:.6rem 1.2rem;border:0;border-radius:99px;background:var(--acc);color:var(--on);cursor:pointer}
+button{font:600 .95rem system-ui;padding:.7rem 1.4rem;margin:.25rem;border-radius:99px;border:1px solid var(--acc);background:var(--acc);color:var(--on);cursor:pointer}
+button:hover{filter:brightness(1.1)}
+button.alt{background:transparent;color:var(--acc);border-color:var(--line)}
+#msg{font-weight:600;color:var(--ink)}
+#result{margin-top:1.5rem}
+.scroll{overflow-x:auto;margin-top:1rem;background:var(--panel);border:1px solid var(--line);border-radius:16px;text-align:left}
+table{border-collapse:collapse;width:100%;font-size:.875rem}
+th,td{padding:.7rem 1rem;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:var(--tint)}
+footer{margin-top:5rem;padding-top:1.5rem;border-top:1px solid var(--line)}
+</style>
+</head>
+<body>
+<main>
+<h1>Clean your lead list before you hit send</h1>
+<p>Removes duplicate and invalid emails, fixes capitalisation in names and companies, and marks missing values as N/A. Free, no sign-up. Your file stays in your browser and is never uploaded.</p>
+
+<label id="drop">Drop a CSV file here or choose one
+<input type="file" id="file" accept=".csv,text/csv"></label>
+<button class="alt" id="sample">Try it with sample data</button>
+<p id="msg" role="status"></p>
+
+<section id="result" hidden>
+<button id="dl">Download cleaned CSV</button>
+<button class="alt" id="rep">Download report</button>
+<div class="scroll"><table id="preview"></table></div>
+<p>The preview shows the first 20 rows. Email checks cover format only, not whether the mailbox exists.</p>
+</section>
+
+<footer>
+<p>Know someone who works with lead lists?</p>
+<button class="alt" id="share">Copy link to this tool</button>
+</footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let csv = '', report = '';
+
+function parse(text){
+  const first = text.split(/\r?\n/)[0];
+  const d = [',', ';', '\t'].sort((a,b) => first.split(b).length - first.split(a).length)[0];
+  const rows = []; let row = [], cell = '', q = false;
+  for (let i = 0; i < text.length; i++){
+    const c = text[i];
+    if (q){
+      if (c === '"' && text[i+1] === '"'){ cell += '"'; i++; }
+      else if (c === '"') q = false;
+      else cell += c;
+    } else if (c === '"' && cell === '') q = true;
+    else if (c === d){ row.push(cell); cell = ''; }
+    else if (c === '\n'){ row.push(cell); rows.push(row); row = []; cell = ''; }
+    else if (c !== '\r') cell += c;
+  }
+  if (cell || row.length){ row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(x => x.trim()));
+}
+
+const validEmail = e => /^[^\s@,;<>()"]+@(?:[\p{L}\d](?:[\p{L}\d-]*[\p{L}\d])?\.)+\p{L}{2,}$/u.test(e) && !/\.\.|^\.|\.@/.test(e);
+
+function recase(s){
+  const lower = s === s.toLowerCase(), upper = s === s.toUpperCase();
+  if (!lower && !(upper && s.length > 4)) return s;
+  const fixed = {llc:'LLC', gmbh:'GmbH', kft:'Kft', 'kft.':'Kft.', zrt:'Zrt', 'zrt.':'Zrt.', ltd:'Ltd', 'ltd.':'Ltd.'};
+  return s.toLowerCase().split(' ').map(w => fixed[w] || w.replace(/(^|[-'’])\p{L}/gu, m => m.toUpperCase())).join(' ');
+}
+
+// Stops spreadsheet programs from running a cell as a formula
+const safe = v => /^[=@\t\r]|^[+\-](?![\d\s().\-]*$)/.test(v) ? "'" + v : v;
+const quote = v => '"' + safe(v).replace(/"/g, '""') + '"';
+
+function clean(text){
+  $('result').hidden = true;
+  const rows = parse(text.replace(/^\uFEFF/, ''));
+  if (rows.length < 2) return $('msg').textContent = 'The file needs a header row and at least one data row.';
+  const head = rows[0].map(h => h.trim());
+  const mail = head.findIndex(h => /e-?mail/i.test(h));
+  if (mail < 0) return $('msg').textContent = 'No email column found. Name one column "email" and try again.';
+  const isText = head.map(h => /name|company|organi[sz]ation|név|cég/i.test(h) && !/user|domain|file|mail/i.test(h));
+  const seen = new Set(), out = []; let invalid = 0, dupes = 0, missing = 0;
+  for (const r of rows.slice(1)){
+    const row = head.map((_, i) => (r[i] || '').trim().replace(/\s+/g, ' '));
+    const email = row[mail].toLowerCase();
+    if (!validEmail(email)){ invalid++; continue; }
+    if (seen.has(email)){ dupes++; continue; }
+    seen.add(email);
+    out.push(row.map((v, i) => {
+      if (i === mail) return email;
+      if (!v){ missing++; return 'N/A'; }
+      return isText[i] ? recase(v) : v;
+    }));
+  }
+  csv = [head, ...out].map(r => r.map(quote).join(',')).join('\r\n');
+  report = `Rows read: ${rows.length - 1}\nRows kept: ${out.length}\nInvalid or missing emails removed: ${invalid}\nDuplicates removed: ${dupes}\nEmpty values marked N/A: ${missing}\n`;
+  $('msg').textContent = `${out.length} of ${rows.length - 1} rows kept. ${invalid} invalid and ${dupes} duplicate rows removed.`;
+  const table = $('preview'); table.textContent = '';
+  [head, ...out.slice(0, 20)].forEach((r, n) => {
+    const tr = table.insertRow();
+    r.forEach(v => tr.appendChild(document.createElement(n ? 'td' : 'th')).textContent = v);
+  });
+  $('result').hidden = false;
+}
+
+async function load(f){
+  if (!f) return;
+  const buf = await f.arrayBuffer();
+  let text = new TextDecoder('utf-8').decode(buf);
+  if (text.includes('\uFFFD')) text = new TextDecoder('windows-1250').decode(buf);
+  clean(text);
+}
+
+function save(name, data){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], {type:'text/plain;charset=utf-8'}));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+
+  
+$('file').onchange = e => load(e.target.files[0]);
+$('drop').ondragover = e => e.preventDefault();
+$('drop').ondrop = e => { e.preventDefault(); load(e.dataTransfer.files[0]); };
+$('sample').onclick = () => clean('name,company,email\njane DOE,acme llc,Jane@Acme.com\nJane Doe,Acme LLC,jane@acme.com\njohn smith,,john@example.org\nbad row,nowhere,not-an-email');
+$('dl').onclick = () => save('cleaned_leads.csv', '\uFEFF' + csv);
+$('rep').onclick = () => save('report.txt', report);
+$('share').onclick = async e => {
+  try { await navigator.clipboard.writeText(location.href); e.target.textContent = 'Link copied'; }
+  catch { e.target.textContent = 'Copy the address from your browser bar'; }
+};
+</script>
+<script>
+  window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
+</script>
+<script defer src="/_vercel/insights/script.js"></script>
+</body>
+</html>
+
