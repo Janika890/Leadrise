@@ -41,6 +41,23 @@ h1{background:linear-gradient(100deg,var(--ink) 40%,var(--acc));-webkit-backgrou
 #sig div{margin-top:.5rem;padding:.75rem 1.5rem;background:var(--panel);border:1px solid var(--line);border-radius:16px;text-align:center}
 #sig span{display:block;font:italic 2rem "Snell Roundhand","Segoe Script",cursive;color:var(--acc)}
 #sig small{color:var(--mute)}
+.privacy{display:inline-block;margin:2rem 0 0;padding:.5rem 1.1rem;background:var(--tint);color:var(--ink);border-radius:99px;font-weight:600}
+#drop{margin-top:.75rem}
+h2{font-size:1.1rem;margin:2rem 0 0}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:.5rem;margin:0 0 1rem;box-shadow:0 18px 40px -32px var(--acc)}
+.panel .opt{display:flex;justify-content:space-between;gap:1rem;margin:0;padding:1rem;text-align:left;font-weight:600}
+.opt small{display:block;font-weight:400;color:var(--mute)}
+.opt input{appearance:none;flex:none;width:2.9rem;height:1.6rem;margin:0;border-radius:99px;background:var(--line);position:relative;cursor:pointer;transition:background .2s}
+.opt input::after{content:"";position:absolute;top:.2rem;left:.2rem;width:1.2rem;height:1.2rem;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:transform .2s}
+.opt input:checked{background:var(--acc)}
+.opt input:checked::after{transform:translateX(1.3rem)}
+.actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(13rem,1fr));gap:.5rem;border-top:1px solid var(--line);padding-top:.5rem}
+.actions button{margin:0;padding:.85rem;border-radius:14px}
+.actions #sample{background:var(--acc);color:var(--on);border-color:var(--acc)}
+footer{margin-top:4rem;padding:2.5rem 1.5rem;border:0;border-radius:24px;background:linear-gradient(135deg,#4b3df5,#7b4df0);color:#fff}
+footer h3{margin:0;font-size:1.5rem;letter-spacing:-.02em}
+footer p{color:#fff;margin:.5rem auto 1.25rem}
+footer button.alt{background:#fff;color:#3b2fd0;border-color:#fff;padding:.85rem 1.8rem}
 </style>
 <script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)};</script>
 <script defer src="/_vercel/insights/script.js"></script>
@@ -53,12 +70,19 @@ h1{background:linear-gradient(100deg,var(--ink) 40%,var(--acc));-webkit-backgrou
 <main>
 <div class="brand">Leadrinse</div>
 <h1>Clean your lead list before you hit send</h1>
-<p>Removes duplicate and invalid emails, fixes capitalisation in names and companies, and marks missing values as N/A. Free, no sign-up. Your file stays in your browser and is never uploaded.</p>
+<p>Removes duplicate and invalid emails, fixes capitalisation in names and companies, and marks missing values as N/A. Free, no sign-up.</p>
+
+<p class="privacy">🔒 Your file is never uploaded. It is processed right here in your browser.</p>
 
 <label id="drop">Drop a CSV file here or choose one
 <input type="file" id="file" accept=".csv,text/csv"></label>
-<label class="opt"><input type="checkbox" id="roles"> Remove shared inboxes (info@, sales@, support@…)</label><br>
+<div class="panel">
+<label class="opt"><span>Remove shared inboxes<small>info@, sales@, support@ and similar</small></span><input type="checkbox" role="switch" id="roles"></label>
+<div class="actions">
 <button class="alt" id="sample">Try it with sample data</button>
+<button class="alt" id="samplefile">Download sample CSV</button>
+</div>
+</div>
 <p id="msg" role="status"></p>
 
 <section id="result" hidden>
@@ -66,14 +90,19 @@ h1{background:linear-gradient(100deg,var(--ink) 40%,var(--acc));-webkit-backgrou
 <button id="dl">Download cleaned CSV</button>
 <button class="alt" id="rep">Download report</button>
 <button class="alt" id="bad">Download removed rows</button>
+<h2>Cleaned rows</h2>
 <div class="scroll"><table id="preview"></table></div>
-<p>The preview shows the first 20 rows. Email checks cover format only, not whether the mailbox exists.</p>
+<div id="gone"><h2>Removed rows</h2>
+<div class="scroll"><table id="removed"></table></div></div>
+<p>Each preview shows the first 20 rows. Email checks cover format only, not whether the mailbox exists.</p>
 </section>
 
 <footer>
-<p>Know someone who works with lead lists?</p>
+<h3>Know someone who works with lead lists?</h3>
+<p>Share Leadrinse with them. It is free and needs no account.</p>
 <button class="alt" id="share">Copy link to this tool</button>
 </footer>
+<p style="text-align:center;font-size:.85rem;margin-top:1.5rem">Leadrinse by <span lang="hu">Váradi János</span></p>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -101,6 +130,11 @@ function parse(text){
 
 const validEmail = e => /^[^\s@,;<>()"]+@(?:[\p{L}\d](?:[\p{L}\d-]*[\p{L}\d])?\.)+\p{L}{2,}$/u.test(e) && !/\.\.|^\.|\.@/.test(e);
 
+// Person names are fixed word by word: "jane DOE" and "jOHN" become "Jane Doe" and "John"
+const title = w => w.toLowerCase().replace(/(^|[-'’])\p{L}/gu, m => m.toUpperCase());
+const person = s => s.split(' ').map(w => /^(II|III|IV|VI|VII|VIII)$/.test(w) ? w :
+  /^\p{Ll}[\p{Ll}'’-]*$|^\p{Lu}[\p{Lu}'’-]{2,}$|^\p{Ll}\p{Lu}{2,}$/u.test(w) ? title(w) : w).join(' ');
+
 function recase(s){
   const lower = s === s.toLowerCase(), upper = s === s.toUpperCase();
   if (!lower && !(upper && s.length > 4)) return s;
@@ -111,6 +145,14 @@ function recase(s){
 // Stops spreadsheet programs from running a cell as a formula
 const safe = v => /^[=@\t\r]|^[+\-](?![\d\s().\-]*$)/.test(v) ? "'" + v : v;
 const quote = v => '"' + safe(v).replace(/"/g, '""') + '"';
+
+function show(id, rows){
+  const table = $(id); table.textContent = '';
+  rows.forEach((r, n) => {
+    const tr = table.insertRow();
+    r.forEach(v => tr.appendChild(document.createElement(n ? 'td' : 'th')).textContent = v);
+  });
+}
 
 function clean(text){
   last = text;
@@ -132,7 +174,8 @@ function clean(text){
     out.push(row.map((v, i) => {
       if (i === mail) return email;
       if (!v){ missing++; return 'N/A'; }
-      return isText[i] ? recase(v) : v;
+      if (!isText[i]) return v;
+      return /company|organi[sz]ation|cég/i.test(head[i]) ? recase(v) : person(v);
     }));
   }
   csv = [head, ...out].map(r => r.map(quote).join(',')).join('\r\n');
@@ -141,11 +184,9 @@ function clean(text){
   report = `Rows read: ${rows.length - 1}\nRows kept: ${out.length}\nInvalid or missing emails removed: ${invalid}\nDuplicates removed: ${dupes}\nShared inboxes removed: ${shared}\nEmpty values marked N/A: ${missing}\n`;
   $('msg').textContent = `${out.length} of ${rows.length - 1} rows kept.`;
   $('stats').innerHTML = [[out.length,'rows kept'],[dupes,'duplicates removed'],[invalid,'invalid emails'],[shared,'shared inboxes']].map(([n,t]) => `<div><b>${n}</b>${t}</div>`).join('');
-  const table = $('preview'); table.textContent = '';
-  [head, ...out.slice(0, 20)].forEach((r, n) => {
-    const tr = table.insertRow();
-    r.forEach(v => tr.appendChild(document.createElement(n ? 'td' : 'th')).textContent = v);
-  });
+  show('preview', [head, ...out.slice(0, 20)]);
+  show('removed', [[...head, 'reason'], ...dropped.slice(0, 20)]);
+  $('gone').hidden = !dropped.length;
   $('result').hidden = false;
 }
 
@@ -167,7 +208,9 @@ function save(name, data){
 $('file').onchange = e => load(e.target.files[0]);
 $('drop').ondragover = e => e.preventDefault();
 $('drop').ondrop = e => { e.preventDefault(); load(e.dataTransfer.files[0]); };
-$('sample').onclick = () => clean('name,company,email\njane DOE,acme llc,Jane@Acme.com\nJane Doe,Acme LLC,jane@acme.com\nSales Team,Acme LLC,sales@acme.com\njohn smith,,john@example.org\nbad row,nowhere,not-an-email');
+const SAMPLE = 'name,company,email\njane DOE,acme llc,Jane@Acme.com\nJane Doe,Acme LLC,jane@acme.com\nSales Team,Acme LLC,sales@acme.com\njohn smith,,john@example.org\nbad row,nowhere,not-an-email';
+$('sample').onclick = () => clean(SAMPLE);
+$('samplefile').onclick = () => save('sample_leads.csv', SAMPLE);
 $('roles').onchange = () => { if (last) clean(last); };
 $('dl').onclick = () => save('cleaned_leads.csv', '\uFEFF' + csv);
 $('bad').onclick = () => save('removed_rows.csv', '\uFEFF' + removed);
